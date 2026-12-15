@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LEGO Brick Labeler</title>
+  <style>
+    :root { color-scheme: dark; font: 14px/1.4 system-ui, sans-serif; background: #17191d; color: #eef0f3; }
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    header { min-height: 54px; display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #22252b; border-bottom: 1px solid #383c44; }
+    header strong { font-size: 16px; margin-right: auto; }
+    button, select, input { font: inherit; color: inherit; }
+    button { border: 1px solid #505660; border-radius: 5px; background: #30343c; padding: 7px 10px; cursor: pointer; }
+    button:hover { background: #414752; }
+    button.primary { background: #2563a6; border-color: #347bc5; }
+    button:disabled { opacity: .45; cursor: default; }
+    #status { color: #bac0ca; min-width: 190px; text-align: right; }
+    main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 330px; }
+    #work { min-width: 0; display: flex; flex-direction: column; }
+    #toolbar { height: 43px; flex: none; display: flex; align-items: center; gap: 9px; padding: 5px 12px; background: #1d2025; border-bottom: 1px solid #343840; }
+    #toolbar button { padding: 4px 9px; }
+    #zoom { width: 125px; }
+    #pan-hint { color: #a7adb7; font-size: 12px; white-space: nowrap; }
+    #image-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #c6cad1; margin-right: auto; }
+    #viewport { flex: 1; min-height: 0; overflow: hidden; background: #111316; display: flex; align-items: center; justify-content: center; }
+    #stage { position: relative; flex: none; line-height: 0; margin: auto; }
+    #photo, #boxes { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #boxes { touch-action: none; }
+    #viewport.pan-ready, #viewport.pan-ready #boxes { cursor: grab; }
+    #viewport.panning, #viewport.panning #boxes { cursor: grabbing; }
+    #empty { color: #9299a4; text-align: center; max-width: 440px; line-height: 1.65; padding: 24px; }
+    aside { min-width: 0; overflow: hidden; display: flex; flex-direction: column; background: #202329; border-left: 1px solid #383c44; }
+    .sidehead { padding: 12px 12px 9px; border-bottom: 1px solid #383c44; }
+    .sidehead h2 { font-size: 15px; margin: 0 0 3px; }
+    .hint { color: #a7adb7; font-size: 12px; }
+    #search { width: 100%; margin-top: 9px; padding: 7px 8px; border-radius: 5px; border: 1px solid #4a4f58; background: #17191d; }
+    #class-list { overflow: auto; padding: 6px; }
+    .part { display: flex; align-items: center; gap: 9px; border: 1px solid transparent; border-radius: 5px; padding: 6px; margin: 2px 0; cursor: grab; user-select: none; }
+    .part:hover, .part.dragging { background: #30343c; border-color: #505660; }
+    .part img { width: 40px; height: 36px; object-fit: contain; border-radius: 3px; background: #fff; }
+    .placeholder { display: grid; place-items: center; width: 40px; height: 36px; border-radius: 3px; background: #3a3f48; color: #d3d7de; font-size: 10px; }
+    .part-text { min-width: 0; }
+    .part-code { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .part-desc { font-size: 11px; color: #bbc0c8; }
+    .part-count { margin-left: auto; color: #a7adb7; font-size: 11px; }
+    #footer { padding: 8px 12px; font-size: 12px; color: #a7adb7; border-top: 1px solid #383c44; }
+    @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr) 245px; } #status,#pan-hint { display:none; } .part img,.placeholder { width:32px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>LEGO Brick Labeler</strong>
+    <button id="open" class="primary">Open project folder</button>
+    <button id="save" disabled>Save annotations</button>
+    <span id="status">Choose the folder with images and JSON files</span>
+    <input id="folder-fallback" type="file" webkitdirectory multiple hidden>
+  </header>
+  <main>
+    <section id="work">
+      <div id="toolbar">
+        <button id="prev" title="Previous image" disabled>←</button>
+        <button id="next" title="Next image" disabled>→</button>
+        <span id="image-name" title="Hold Space and drag to pan">No project loaded</span>
+        <button id="fit" title="Fit image">Fit</button>
+        <span id="pan-hint">Space + drag to pan</span>
+        <input id="zoom" type="range" min="10" max="200" value="100" aria-label="Zoom">
+        <span id="zoom-label">100%</span>
+      </div>
+      <div id="viewport">
+        <div id="empty">Open the project folder containing your image files and x-anylabeling JSON annotations. Drag a brick from the list onto its box. Existing labels are kept.</div>
+        <div id="stage" hidden><img id="photo" alt="Current annotated image"><canvas id="boxes"></canvas></div>
+      </div>
+    </section>
+    <aside>
+      <div class="sidehead"><h2>LEGO bricks</h2><div class="hint">Drag a brick onto a box to assign its label.</div><input id="search" type="search" placeholder="Filter by number or description"></div>
+      <div id="class-list"></div>
+      <div id="footer">Boxes labeled “brick” are unassigned.</div>
+    </aside>
+  </main>
+<script>
+(() => {
+  const PARTS = [
+    ['4073','Plate Round 1 x 1'],['3023','Plate 1 x 2'],['3623','Plate 1 x 3'],['3710','Plate 1 x 4'],['3666','Plate 1 x 6'],
+    ['3005','Brick 1 x 1'],['3004','Brick 1 x 2'],['3622','Brick 1 x 3'],['3010','Brick 1 x 4'],['3009','Brick 1 x 6'],
+    ['3062','Brick Round 1 x 1'],['3003','2 x 2 Brick'],['3002','2 x 3 Brick'],['3001','2 x 4 Brick'],
+    ['3022','Plate 2 x 2'],['3021','Plate 2 x 3'],['3020','Plate 2 x 4'],['54200','Slope 30 1 x 1 x 2/3'],
+    ['2654','Plate Round 2 x 2 with Rounded Bottom'],['6215','Slope Curved 2 x 2 x 2/3']
+  ];
+  const $ = id => document.getElementById(id);
+  const state = { files: [], current: 0, dir: null, folderFiles: new Map(), changed: new Set(), zoom: 1, panX: 0, panY: 0, imageUrl: null };
+  const canvas = $('boxes'), ctx = canvas.getContext('2d');
+  let spaceHeld=false, panState=null, suppressClick=false;
+
+  function setStatus(s) { $('status').textContent = s; }
+  function filename(path) { return String(path || '').replace(/\\/g,'/').split('/').pop(); }
+  function indexFiles(fileList) {
+    state.folderFiles.clear();
+    for (const f of fileList) { state.folderFiles.set(f.webkitRelativePath || f.name, f); state.folderFiles.set(f.name, f); }
+  }
+  async function loadFolderHandle(dir) {
+    state.dir = dir; state.folderFiles.clear();
+    async function readDirectory(folder, prefix='') {
+      for await (const [name, handle] of folder.entries()) {
+        if (handle.kind === 'file') state.folderFiles.set(`${prefix}${name}`, await handle.getFile());
+        else await readDirectory(handle, `${prefix}${name}/`);
+      }
+    }
+    await readDirectory(dir);
+    loadJsonFiles([...state.folderFiles.entries()].filter(([n]) => n.toLowerCase().endsWith('.json')).map(([,f]) => f));
+  }
+  function loadJsonFiles(files) {
+    const jsons = files.filter(f => f.name.toLowerCase().endsWith('.json')).sort((a,b) => a.name.localeCompare(b.name));
+    state.files = []; state.changed.clear(); state.current = 0;
+    if (!jsons.length) { setStatus('No JSON annotations found in this folder'); render(); return; }
+    Promise.all(jsons.map(async file => {
+      try { return { name:file.name, file, data:JSON.parse(await file.text()) }; }
+      catch (e) { return { name:file.name, file, error:String(e) }; }
+    })).then(items => {
+      state.files = items;
+      $('save').disabled = false;
+      render();
+    });
+  }
+  function current() { return state.files[state.current]; }
+  function countUnlabeled() { const f=current(); return f?.data?.shapes?.filter(s => s.label === 'brick').length || 0; }
+  function render() {
+    const f=current(); $('prev').disabled = !f || state.current===0; $('next').disabled = !f || state.current===state.files.length-1;
+    if (!f) { $('stage').hidden=true; $('empty').hidden=false; $('image-name').textContent='No project loaded'; return; }
+    if (f.error) { $('stage').hidden=true; $('empty').hidden=false; $('empty').textContent=`Could not read ${f.name}: ${f.error}`; return; }
+    $('empty').hidden=true; $('stage').hidden=false; $('image-name').textContent=`${f.name} (${state.current+1}/${state.files.length})`;
+    const imageName=filename(f.data.imagePath) || f.name.replace(/\.json$/i,'.jpg');
+    const imageFile=state.folderFiles.get(f.data.imagePath) || state.folderFiles.get(imageName);
+    if (!imageFile) { $('stage').hidden=true; $('empty').hidden=false; $('empty').textContent=`Image “${imageName}” was not found beside ${f.name}.`; setStatus('Image not found'); return; }
+    if (state.imageUrl) URL.revokeObjectURL(state.imageUrl);
+    state.imageUrl=URL.createObjectURL(imageFile); $('photo').onload=() => setupCanvas(f); $('photo').src=state.imageUrl;
+    setStatus(`${countUnlabeled()} unlabeled · ${f.data.shapes?.length || 0} boxes${state.changed.has(f.name) ? ' · unsaved changes' : ''}`);
+    renderParts();
+  }
+  function setupCanvas(f) {
+    const w=Number(f.data.imageWidth)||$('photo').naturalWidth, h=Number(f.data.imageHeight)||$('photo').naturalHeight;
+    canvas.width=w; canvas.height=h; $('stage').style.width=`${w*state.zoom}px`; $('stage').style.height=`${h*state.zoom}px`; applyPan();
+    draw();
+  }
+  function applyPan() { $('stage').style.transform=`translate(${state.panX}px, ${state.panY}px)`; }
+  function boxRect(shape) {
+    const pts=shape.points || []; if (!pts.length) return null;
+    const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]);
+    return {x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};
+  }
+  function draw() {
+    const f=current(); if (!f?.data || !canvas.width) return;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    for (const [i,s] of (f.data.shapes||[]).entries()) {
+      const b=boxRect(s); if (!b) continue;
+      const un=s.label==='brick'; const color=un?'#ffd43b':'#54df9a';
+      ctx.lineWidth=Math.max(2,canvas.width/1500); ctx.strokeStyle=color; ctx.strokeRect(b.x,b.y,b.w,b.h);
+      const size=Math.max(20,canvas.width/95)/3; ctx.font=`600 ${size}px system-ui, sans-serif`;
+      const text=String(s.label ?? ''); const tw=ctx.measureText(text).width;
+      const tagW=tw+size*.6, tagH=size*1.35, tx=Math.min(b.x,canvas.width-tagW), ty=b.y>=tagH?b.y-tagH:b.y;
+      ctx.globalAlpha=.3; ctx.fillStyle=un?'#ffd43b':'#153b2a'; ctx.fillRect(tx,ty,tagW,tagH);
+      ctx.globalAlpha=.9; ctx.fillStyle=un?'#1b1b1b':'#fff'; ctx.fillText(text,tx+size*.3,ty+size); ctx.globalAlpha=1;
+      if (f.selected===i) { ctx.strokeStyle='#48a6ff'; ctx.lineWidth=Math.max(4,canvas.width/500); ctx.strokeRect(b.x,b.y,b.w,b.h); }
+    }
+  }
+  function allKnown() {
+    const known=new Set(PARTS.map(p=>p[0]));
+    for(const f of state.files) for(const s of f.data?.shapes||[]) if(s.label && s.label!=='brick' && !known.has(String(s.label))) known.add(String(s.label));
+    return [...known].map(id => PARTS.find(p=>p[0]===id) || [id,'Existing label (not in class list)']);
+  }
+  function renderParts() {
+    const q=$('search').value.trim().toLowerCase(); const counts={};
+    for(const s of current()?.data?.shapes||[]) counts[s.label]=(counts[s.label]||0)+1;
+    $('class-list').querySelectorAll('img[data-object-url]').forEach(img=>URL.revokeObjectURL(img.src));
+    $('class-list').innerHTML='';
+    for(const [id,desc] of allKnown()) {
+      if(q && !`${id} ${desc}`.toLowerCase().includes(q)) continue;
+      const row=document.createElement('div'); row.className='part'; row.draggable=true; row.dataset.label=id;
+      const icon=state.folderFiles.get(`icons/${id}.png`) || state.folderFiles.get(`${id}.png`);
+      if(icon) { const img=document.createElement('img'); img.src=URL.createObjectURL(icon); img.dataset.objectUrl='true'; img.alt=''; row.append(img); }
+      else { const ph=document.createElement('span'); ph.className='placeholder'; ph.textContent='icon'; row.append(ph); }
+      const text=document.createElement('span'); text.className='part-text'; text.innerHTML=`<span class="part-code"></span><br><span class="part-desc"></span>`; text.querySelector('.part-code').textContent=id; text.querySelector('.part-desc').textContent=desc; row.append(text);
+      const count=document.createElement('span'); count.className='part-count'; count.textContent=counts[id]||''; row.append(count);
+      row.addEventListener('dragstart',e=>{ e.dataTransfer.setData('text/plain',id); e.dataTransfer.effectAllowed='copy'; row.classList.add('dragging'); });
+      row.addEventListener('dragend',()=>row.classList.remove('dragging'));
+      $('class-list').append(row);
+    }
+  }
+  function targetShape(event) {
+    const r=canvas.getBoundingClientRect(); const x=(event.clientX-r.left)*canvas.width/r.width, y=(event.clientY-r.top)*canvas.height/r.height;
+    const shapes=current()?.data?.shapes||[];
+    // Choose the smallest box under the pointer so overlapping boxes remain targetable.
+    let best=-1, area=Infinity;
+    shapes.forEach((s,i)=>{const b=boxRect(s); if(b&&x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h&&b.w*b.h<area){best=i;area=b.w*b.h;}});
+    return best;
+  }
+  canvas.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';});
+  canvas.addEventListener('drop',e=>{ e.preventDefault(); const id=e.dataTransfer.getData('text/plain'); const i=targetShape(e); if(i<0||!id)return; current().data.shapes[i].label=id; state.changed.add(current().name); current().selected=i; render(); });
+  function isTypingTarget(el) { return el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); }
+  window.addEventListener('keydown',e=>{
+    if(e.code==='Space' && !isTypingTarget(e.target)) { spaceHeld=true; $('viewport').classList.add('pan-ready'); e.preventDefault(); }
+  });
+  window.addEventListener('keyup',e=>{ if(e.code==='Space') { spaceHeld=false; $('viewport').classList.remove('pan-ready'); } });
+  window.addEventListener('blur',()=>{spaceHeld=false;panState=null;$('viewport').classList.remove('pan-ready','panning');});
+  canvas.addEventListener('pointerdown',e=>{
+    if(!spaceHeld || e.button!==0) return;
+    e.preventDefault(); panState={x:e.clientX,y:e.clientY,panX:state.panX,panY:state.panY,moved:false};
+    suppressClick=false; $('viewport').classList.add('panning'); canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove',e=>{
+    if(!panState) return;
+    const dx=e.clientX-panState.x, dy=e.clientY-panState.y;
+    if(Math.abs(dx)+Math.abs(dy)>2) panState.moved=true;
+    state.panX=panState.panX+dx; state.panY=panState.panY+dy; applyPan();
+  });
+  canvas.addEventListener('pointerup',()=>{
+    if(!panState) return;
+    suppressClick=panState.moved; panState=null; $('viewport').classList.remove('panning');
+  });
+  canvas.addEventListener('pointercancel',()=>{panState=null;$('viewport').classList.remove('panning');});
+  canvas.addEventListener('click',e=>{if(suppressClick){suppressClick=false;return;}const f=current();if(!f)return;f.selected=targetShape(e);draw();});
+  $('open').addEventListener('click',async()=>{
+    if(window.showDirectoryPicker) { try { const dir=await window.showDirectoryPicker({mode:'readwrite'}); await loadFolderHandle(dir); } catch(e) { if(e.name!=='AbortError') { setStatus(`Folder access unavailable; use folder picker below (${e.message})`); $('folder-fallback').click(); } } }
+    else $('folder-fallback').click();
+  });
+  $('folder-fallback').addEventListener('change',e=>{indexFiles([...e.target.files]);loadJsonFiles([...e.target.files]);});
+  $('save').addEventListener('click',async()=>{
+    if(!state.files.length)return;
+    try {
+      if(state.dir) {
+        for(const f of state.files) { if(f.error)continue; const h=await state.dir.getFileHandle(f.name,{create:true}); const w=await h.createWritable(); await w.write(JSON.stringify(f.data,null,2)+'\n'); await w.close(); }
+        state.changed.clear(); setStatus(`Saved ${state.files.length} annotation files to project folder`); render();
+      } else {
+        for(const f of state.files) { if(f.error)continue; const blob=new Blob([JSON.stringify(f.data,null,2)+'\n'],{type:'application/json'}); const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000); }
+        state.changed.clear(); setStatus('Exported annotation JSON files');
+      }
+    } catch(e) { setStatus(`Save failed: ${e.message}`); }
+  });
+  $('prev').onclick=()=>{if(state.current>0){state.current--;render();}};
+  $('next').onclick=()=>{if(state.current<state.files.length-1){state.current++;render();}};
+  $('search').addEventListener('input',renderParts);
+  $('zoom').addEventListener('input',()=>{state.zoom=Number($('zoom').value)/100;$('zoom-label').textContent=`${$('zoom').value}%`;const f=current();if(f)setupCanvas(f);});
+  $('fit').onclick=()=>{const f=current();if(!f)return;const w=Number(f.data.imageWidth)||$('photo').naturalWidth,h=Number(f.data.imageHeight)||$('photo').naturalHeight;const v=$('viewport');state.zoom=Math.min(1,(v.clientWidth-24)/w,(v.clientHeight-24)/h);state.zoom=Math.max(.1,state.zoom);state.panX=0;state.panY=0;$('zoom').value=Math.round(state.zoom*100);$('zoom-label').textContent=`${$('zoom').value}%`;setupCanvas(f);};
+})();
+</script>
+</body>
+</html>
