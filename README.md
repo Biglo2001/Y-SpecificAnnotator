@@ -23,3 +23,7 @@ Open your folder containing your images and json files.
 Drag and drop a brick from the list onto the bounding box. 
 The program assigns that label to the bounding box.
 At the end the json can be exported again so the image+json can be used in x-any labelling.
+
+# example
+
+![example](./example.png)
